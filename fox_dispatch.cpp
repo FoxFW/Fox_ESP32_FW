@@ -18,6 +18,7 @@
 #include "fox_csi.h"
 #include "gemini.h"
 #include "fox_lab.h"
+#include "pandora.h"
 
 // Split out of Fox_ESP32_FW.ino (task #10) so a plain .cpp file - not the
 // .ino itself - owns this definition. The Arduino IDE's automatic function-
@@ -65,6 +66,12 @@ void handleCommand(const String& line, Print& out) {
   if (FoxCsi::handleCommand(line, out)) return;
   if (FoxGemini::handleCommand(line, out)) return;
   if (FoxLab::handleCommand(line, out)) return;
+  // Pandora D-605 ESP32-emulator bridge. "pandora" is a MODAL command: on the
+  // physical UART it takes UART0 into the binary Pandora protocol and blocks
+  // until the companion disconnects (see pandora.cpp). On the HTTP/WS path it
+  // just reports that it is UART-only. Placed last: it is a unique command with
+  // no precedence interaction with the subsystems above.
+  if (FoxPandora::handleCommand(line, out)) return;
 
   if (line.length() > 0) {
     Serial.print("ECHO:");

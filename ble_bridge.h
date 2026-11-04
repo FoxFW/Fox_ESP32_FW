@@ -17,6 +17,8 @@ bool handleCommand(const String& line, Print& out = Serial);
 
 bool writeHex(const String& hex);
 
+bool writeRaw(const uint8_t* buf, size_t len);
+
 bool isConnected();
 
 void scriptScan();

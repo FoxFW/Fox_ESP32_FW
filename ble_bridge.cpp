@@ -3,6 +3,8 @@
 
 #if FOX_HAS_BLE
 
+#include "keeloq_bf.h"
+#include "fox_fiat_bf.h"
 #include <BLEDevice.h>
 #include <BLEScan.h>
 #include <BLEAdvertisedDevice.h>
@@ -86,6 +88,8 @@ bool hexToBytes(const String& hex, uint8_t* out, size_t outCapacity, size_t* out
 }
 
 void notifyCallback(BLERemoteCharacteristic* characteristic, uint8_t* data, size_t length, bool isNotify) {
+  if (FoxKeeloqBf::onBleData(data, length)) return;
+  if (FoxFiatBf::onBleData(data, length)) return;
   Serial.print("NOTIFY:");
   printHex(data, length);
   Serial.println();
@@ -123,6 +127,12 @@ bool writeHex(const String& hex) {
   if (!hexToBytes(hex, buffer, sizeof(buffer), &length)) return false;
 
   writeChar->writeValue(buffer, length, false);
+  return true;
+}
+
+bool writeRaw(const uint8_t* buf, size_t len) {
+  if (writeChar == nullptr) return false;
+  writeChar->writeValue((uint8_t*)buf, len, false);
   return true;
 }
 
