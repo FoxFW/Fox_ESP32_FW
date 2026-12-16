@@ -102,7 +102,7 @@
 // to keep recon/attack range from taking too much of a hit.
 #define FOX_WIFI_TX_POWER WIFI_POWER_15dBm
 
-#define FOX_FIRMWARE_VERSION "1.5.0"
+#define FOX_FIRMWARE_VERSION "1.6.0"
 
 #define BLE_SCAN_SECONDS 5
 
@@ -113,6 +113,7 @@
 #define WIFI_PACKETCOUNT_SECONDS 5
 
 #define WIFI_SNIFF_SECONDS 8
+#define WIFI_PMKID_SECONDS 20
 #define WIFI_SNIFF_RESULTS_MAX 30
 #define WIFI_SNIFF_MULTISSID_SSID_MAX 16
 #define WIFI_SNIFF_MULTISSID_THRESHOLD 8

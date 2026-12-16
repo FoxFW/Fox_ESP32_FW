@@ -1636,6 +1636,69 @@ table.kv td:last-child{color:#eee;word-break:break-all}
     },
   };
 
+  // ── PMKID/handshake auto-save to the Flipper SD (/ext/PMKID/) ────────
+  // Full-coverage capture save (2026-12-05): any hashcat-22000 WPA*0x line
+  // the ESP32 emits (Sniff: PMKID, or a raw WIFIPMKID) is written as its own
+  // .22000 file on the Flipper SD, mirroring the Flipper-side apps
+  // (fox_esp32_terminal, FoxHub). One persistent esp32.onLine listener so it
+  // fires no matter which panel/command produced the line. Best-effort - a
+  // write failure (Flipper not connected, etc.) is swallowed so it never
+  // breaks the console. Writes are serialized through a promise chain so two
+  // captures in quick succession don't interleave their WRITE/CHUNK RPCs.
+  // Field layout matches wifi_recon.cpp: split on '*', field[3]=BSSID,
+  // field[5]=ESSID(hex). (FOX_LAB_WS_LINE_MAX in fox_lab.cpp was raised to
+  // 1024 so a full WPA*02 line reaches the browser un-truncated.)
+  const PMKID_SAVE_DIR = "/ext/PMKID";
+  let pmkidSaveChain = Promise.resolve();
+  let pmkidDirReady = false;
+
+  function pmkidNameFromLine(line) {
+    const f = line.split("*");
+    if (f.length < 6) return null;
+    const apHex = f[3] || "";
+    const essidHex = f[5] || "";
+    let name = "";
+    if (essidHex.length >= 2 && essidHex.length % 2 === 0 && /^[0-9a-fA-F]+$/.test(essidHex)) {
+      for (let i = 0; i + 1 < essidHex.length; i += 2) {
+        const code = parseInt(essidHex.substr(i, 2), 16);
+        name += (code >= 0x20 && code <= 0x7e) ? String.fromCharCode(code) : "_";
+      }
+    }
+    if (!name) name = apHex;
+    name = name.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 32);
+    if (!name) name = "cap";
+    return name;
+  }
+
+  function pmkidStamp() {
+    const d = new Date();
+    const p = (n, w = 2) => String(n).padStart(w, "0");
+    return p(d.getFullYear(), 4) + p(d.getMonth() + 1) + p(d.getDate()) + "-" +
+           p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+  }
+
+  function pmkidAutoSave(line) {
+    const name = pmkidNameFromLine(line);
+    if (!name) return;
+    const path = PMKID_SAVE_DIR + "/" + name + "_" + pmkidStamp() + ".22000";
+    const data = line + "\n";
+    pmkidSaveChain = pmkidSaveChain.then(async () => {
+      if (!flipper.connected) return;
+      try {
+        if (!pmkidDirReady) {
+          try { await flipper.mkdir(PMKID_SAVE_DIR); } catch (e) { /* already exists */ }
+          pmkidDirReady = true;
+        }
+        await flipper.writeFileChunked(path, data);
+        logLine("Saved handshake to " + path, "ok");
+      } catch (e) {
+        logLine("PMKID save failed: " + e.message, "e");
+      }
+    });
+  }
+
+  esp32.onLine((line) => { if (line.startsWith("WPA*0")) pmkidAutoSave(line); });
+
   // ── Connect flow ─────────────────────────────────────────────────────
   // Both the ESP32 (port 83) and Flipper (port 82) clients are plain
   // WebSockets to the same device the browser is already talking to over

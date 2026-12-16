@@ -300,3 +300,44 @@ a `.fap` against FoxFW v2.0 straight from a GitHub URL — no local toolchain
 install needed.
 
 ---
+
+## Enabling WiFi attack frames (deauth / disassoc) — opt-in
+
+By default this firmware builds with **zero extra steps**, and the
+deauthentication / disassociation attacks (`WIFIATTACK:DEAUTH`, and the
+`WIFIPMKID` client-nudge) **do not transmit** — Espressif's WiFi library
+blocks raw management-frame injection on current cores (the serial shows
+`wifi:unsupport frame type: 0c0` and the frame is dropped). Beacon, probe,
+and action-frame attacks are unaffected and work normally.
+
+To enable deauth/disassoc, opt in with a one-time, per-machine build tweak
+(intentionally **not** part of the default build):
+
+1. Find your esp32 core folder:
+   `<Arduino15>/packages/esp32/hardware/esp32/<version>/`
+   (Windows: `C:\Users\<you>\AppData\Local\Arduino15\...`).
+2. Create a file named **`platform.local.txt`** in that folder (alongside
+   `platform.txt`) containing exactly:
+
+   ```
+   compiler.cpp.extra_flags=-DFOX_ENABLE_RAW_TX
+   compiler.c.elf.extra_flags=-Wl,-z,muldefs
+   ```
+
+3. Rebuild and flash. Deauth/disassoc frames now transmit.
+
+The `-D` define compiles the raw-TX override in `raw_frame_tx.cpp`; the
+`-Wl,-z,muldefs` flag lets that override win over the library's built-in
+block at link time. Using `platform.local.txt` leaves the shipped
+`platform.txt` untouched, but note a core **reinstall** can remove it —
+just recreate it. (Both the Arduino IDE and `arduino-cli` honour it.)
+
+**Reality check:** modern access points with 802.11w / Protected Management
+Frames (PMF) ignore spoofed deauths regardless, so this is mainly effective
+against older or unprotected networks.
+
+**Runtime gate:** even in a raw-TX build, `WIFIATTACK:*` and (as of v1.6)
+`WIFIPMKID` only transmit when attacks are enabled at runtime with
+`SETTINGS:ATTACKS:ON` (off by default); with attacks off they reply
+`ERROR:DISABLED`. The passive `WIFISNIFF:PMKID` and the channel-hopping
+`WIFIHARVEST` never transmit and are always available.

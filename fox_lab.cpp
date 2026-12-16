@@ -57,7 +57,7 @@ namespace {
 #define FOX_LAB_AP_MAX_CONN 4
 #define FOX_LAB_REMOTE_WS_PORT 82
 #define FOX_LAB_CMD_WS_PORT 83
-#define FOX_LAB_WS_LINE_MAX 512
+#define FOX_LAB_WS_LINE_MAX 1024
 #define FOX_LAB_AP_IP IPAddress(192, 168, 4, 1)
 #define FOX_LAB_HOSTNAME "foxlab.local"
 
