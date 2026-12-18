@@ -26,7 +26,7 @@ Flipper can do with WiFi, Bluetooth, HTTP, and scripting.
 ## Companion Flipper Apps
 
 None of these ship with this firmware — they're separate Flipper Zero apps in
-the main [FoxFW2.0](https://github.com/FoxFW/2.0) repository, all under
+the main [FoxFW](https://github.com/FoxFW/flipperzero-firmware) repository, all under
 `Apps → Fox` once installed.
 
 | App | What it does |

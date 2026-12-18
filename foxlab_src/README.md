@@ -26,7 +26,7 @@ the actual source lives here instead and gets compiled into
   Flipper RPC client is task #7 of the Option-B rewrite - see the
   `FOXLAB_OPTION_B_PLAN` project doc.)
 - `vendor/protobufjs/` - vendored protobufjs runtime, see its own README.
-- `vendor/proto/` - Flipper RPC `.proto` schema (mirrored from FoxFW2.0)
+- `vendor/proto/` - Flipper RPC `.proto` schema (mirrored from FoxFW)
   + the compiled JSON descriptor, see its own README.
 
 ## Building

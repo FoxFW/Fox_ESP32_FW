@@ -1,6 +1,6 @@
 # Flipper RPC protobuf schema (vendored)
 
-`*.proto` in this directory are mirrored verbatim from FoxFW2.0's
+`*.proto` in this directory are mirrored verbatim from FoxFW's
 `assets/protobuf/` (the Flipper's own RPC schema - `flipper.proto` is the
 top-level file, importing the other 8). They are the source of truth for
 what the Flipper's Expansion-protocol RPC session can carry; FoxLAB's
@@ -22,11 +22,11 @@ both into the shipped page in place of `<!--VENDOR:flipper-pb-json-->` /
 ## Regenerating flipper-pb.json
 
 If the Flipper's protobuf schema changes upstream (new/changed RPC
-messages in FoxFW2.0), re-sync and recompile:
+messages in FoxFW), re-sync and recompile:
 
 ```sh
 # from Fox_ESP32_FW/foxlab_src/vendor/proto/
-cp ../../../../FoxFW2.0/assets/protobuf/*.proto .    # adjust path as needed
+cp ../../../../FoxFW/assets/protobuf/*.proto .    # adjust path as needed
 npm install protobufjs@7.4.0 protobufjs-cli@1.1.3 --no-save   # in a scratch dir
 node_modules/.bin/pbjs -t json -p . -o flipper-pb.json flipper.proto
 ```
