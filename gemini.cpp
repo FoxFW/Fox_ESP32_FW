@@ -72,9 +72,9 @@ void doAsk(const String& prompt, Print& out = Serial) {
   }
   lastAskAttemptMs = millis();
 
+  WiFiClientSecure secureClient;
   HTTPClient http;
   http.setTimeout(GEMINI_API_TIMEOUT_MS);
-  WiFiClientSecure secureClient;
   secureClient.setInsecure();
   String url = String(GEMINI_RELAY_BASE_URL) + "/ask";
   if (!http.begin(secureClient, url)) {

@@ -307,11 +307,13 @@ void labStart() {
   // lookup alone.
   labDnsServer.start(53, FOX_LAB_HOSTNAME, FOX_LAB_AP_IP);
 
-  if (!labHttpServer) labHttpServer = new WebServer(80);
-  labHttpServer->on("/", HTTP_GET, handleLabRoot);
-  labHttpServer->on("/wallpaper-painter.html", HTTP_GET, handlePainterPage);
-  labHttpServer->on("/api/cmd", HTTP_POST, handleApiCmd);
-  labHttpServer->onNotFound(handleLabRoot);
+  if (!labHttpServer) {
+    labHttpServer = new WebServer(80);
+    labHttpServer->on("/", HTTP_GET, handleLabRoot);
+    labHttpServer->on("/wallpaper-painter.html", HTTP_GET, handlePainterPage);
+    labHttpServer->on("/api/cmd", HTTP_POST, handleApiCmd);
+    labHttpServer->onNotFound(handleLabRoot);
+  }
   labHttpServer->begin();
 
   if (!labRemoteWsServer) labRemoteWsServer = new WebSocketsServer(FOX_LAB_REMOTE_WS_PORT);

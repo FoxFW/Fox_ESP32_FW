@@ -211,11 +211,11 @@ useful for automating multi-step WiFi/HTTP workflows without flashing new code.
 |---|---|
 | Variables | `let x = 10` — strings, numbers, and booleans |
 | Arrays | `let arr = [1, 2, 3]` with index access |
-| Objects | `let obj = {key: "value"}` with dot access |
-| Functions | `func myFunc(a, b) { ... }` with up to 6 call depth |
+| Objects | `let obj = {"key": "value"}` with dot access (keys must be quoted) |
+| Functions | `function myFunc(a, b) { ... }`, up to 4 parameters and 6 calls deep |
 | Control flow | `if / else`, `while`, `for` loops (5000 iteration cap) |
-| HTTP | `httpget(url)`, `httppost(url, body)` from within a script |
-| Storage | `store(key, value)` / `load(key)` — persists values on the ESP32 |
+| HTTP | `http.get(url)`, `http.post(url, body)` from within a script |
+| Storage | `storage.set(key, value)` / `storage.get(key)` — persists values on the ESP32 |
 | Print | `print(value)` — streams output back to the Flipper over UART |
 
 ---

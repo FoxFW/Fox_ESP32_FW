@@ -212,9 +212,9 @@ void doPost(const String& message, Print& out = Serial) {
     else escaped += c;
   }
 
+  WiFiClientSecure secureClient;
   HTTPClient http;
   http.setTimeout(HTTP_TIMEOUT_MS);
-  WiFiClientSecure secureClient;
   secureClient.setInsecure();
   String url = String(FOXCHAT_RELAY_BASE_URL) + "/post";
   if (!http.begin(secureClient, url)) {
@@ -257,9 +257,9 @@ void doRead(int limit, Print& out = Serial) {
   if (limit < 1) limit = DISCORD_READ_LIMIT_DEFAULT;
   if (limit > DISCORD_READ_LIMIT_MAX) limit = DISCORD_READ_LIMIT_MAX;
 
+  WiFiClientSecure secureClient;
   HTTPClient http;
   http.setTimeout(HTTP_TIMEOUT_MS);
-  WiFiClientSecure secureClient;
   secureClient.setInsecure();
   String url = String(FOXCHAT_RELAY_BASE_URL) + "/read?limit=" + String(limit);
   if (!http.begin(secureClient, url)) {

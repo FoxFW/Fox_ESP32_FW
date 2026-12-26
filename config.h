@@ -102,7 +102,7 @@
 // to keep recon/attack range from taking too much of a hit.
 #define FOX_WIFI_TX_POWER WIFI_POWER_15dBm
 
-#define FOX_FIRMWARE_VERSION "1.6.0"
+#define FOX_FIRMWARE_VERSION "1.6.1"
 
 #define BLE_SCAN_SECONDS 5
 
@@ -144,6 +144,11 @@
 #define WIFI_SAVED_MAX 5
 #define HTTP_BODY_MAX 2048
 #define HTTP_TIMEOUT_MS 10000
+// Plain http on purpose: no TLS buffers, and neither service offers its free tier over https.
+#define PUBLIC_IP_URL "http://ip-api.com/json/?fields=query"
+#define PUBLIC_IP_FALLBACK_URL "https://httpbin.org/get"
+#define TZ_OFFSET_URL "http://ip-api.com/json/?fields=offset"
+#define TZ_OFFSET_FALLBACK_URL "http://worldtime.timezone.io/api/ip"
 #define DOWNLOAD_HTTP_TIMEOUT_MS 25000
 #define DOWNLOAD_MAX_REDIRECTS 5
 #define DOWNLOAD_TLS_HANDSHAKE_TIMEOUT_SEC 18

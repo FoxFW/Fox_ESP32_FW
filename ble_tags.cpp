@@ -224,7 +224,9 @@ bool runTagScan(TagType type, Print& out = Serial) {
   if (!FoxBle::ensureInitialized()) return false;
 
   BLEScan* scan = BLEDevice::getScan();
-  TagScanCallback* cb = new TagScanCallback();
+  static TagScanCallback* cb = nullptr;
+  delete cb;
+  cb = new TagScanCallback();
   cb->type = type;
   scan->setAdvertisedDeviceCallbacks(cb);
   scan->setActiveScan(true);

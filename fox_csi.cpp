@@ -629,11 +629,13 @@ void webUiStart() {
   WiFi.mode(WIFI_AP_STA);
   WiFi.softAP(FOX_CSI_AP_SSID, FOX_CSI_AP_PASS, apChannel, 0, FOX_CSI_AP_MAX_CONN);
 
-  if (!csiHttpServer) csiHttpServer = new WebServer(80);
+  if (!csiHttpServer) {
+    csiHttpServer = new WebServer(80);
+    csiHttpServer->on("/", HTTP_GET, handleWebUiRoot);
+    csiHttpServer->on("/update", HTTP_POST, handleOtaResult, handleOtaUpload);
+  }
   if (!csiWsServer) csiWsServer = new WebSocketsServer(81);
 
-  csiHttpServer->on("/", HTTP_GET, handleWebUiRoot);
-  csiHttpServer->on("/update", HTTP_POST, handleOtaResult, handleOtaUpload);
   csiHttpServer->begin();
 
   csiWsServer->begin();

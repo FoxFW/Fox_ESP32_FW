@@ -56,6 +56,7 @@ class ScanCallback : public BLEAdvertisedDeviceCallbacks {
     Serial.println(device.haveName() ? device.getName().c_str() : "");
   }
 };
+ScanCallback scanCallback;
 
 void printHex(const uint8_t* data, size_t length) {
   for (size_t i = 0; i < length; i++) {
@@ -139,7 +140,7 @@ bool writeRaw(const uint8_t* buf, size_t len) {
 void scriptScan() {
   if (!bleInitialized) return;
   BLEScan* scan = BLEDevice::getScan();
-  scan->setAdvertisedDeviceCallbacks(new ScanCallback());
+  scan->setAdvertisedDeviceCallbacks(&scanCallback);
   scan->setActiveScan(true);
   scan->setInterval(100);
   scan->setWindow(99);
@@ -163,7 +164,7 @@ bool handleCommand(const String& line, Print& out) {
       return true;
     }
     BLEScan* scan = BLEDevice::getScan();
-    scan->setAdvertisedDeviceCallbacks(new ScanCallback());
+    scan->setAdvertisedDeviceCallbacks(&scanCallback);
     scan->setActiveScan(true);
     scan->setInterval(100);
     scan->setWindow(99);
@@ -223,6 +224,28 @@ bool handleCommand(const String& line, Print& out) {
     remoteService = nullptr;
     writeChar = nullptr;
     notifyChar = nullptr;
+    Serial.println("OK");
+    return true;
+  }
+
+  if (line == "BLEDEINIT") {
+    // Full BLE teardown that hands the host heap back (fixes the "BLE inited
+    // once, held until reboot" leak). deinit(FALSE) deliberately: deinit(true)
+    // calls esp_bt_controller_mem_release(), which is IRREVERSIBLE and makes a
+    // later BLEINIT fail until a reboot. false disables+deinits the stack and
+    // frees the re-initializable host RAM while keeping BLE able to re-init for
+    // the next connect. Safe to call when BLE is not up (no-op + OK).
+    if (bleInitialized) {
+      if (bleClient != nullptr && bleClient->isConnected()) {
+        bleClient->disconnect();
+      }
+      remoteService = nullptr;
+      writeChar = nullptr;
+      notifyChar = nullptr;
+      bleClient = nullptr;
+      BLEDevice::deinit(false);
+      bleInitialized = false;
+    }
     Serial.println("OK");
     return true;
   }
@@ -307,7 +330,7 @@ bool handleCommand(const String& line, Print& out) {
 #undef Serial
 #define Serial out
   static const char* prefixes[] = {
-    "BLEINIT", "BLESCAN", "BLECONN:", "BLESTATUS", "BLEDISC", "BLESVC:", "BLECHAR:", "BLEWRITE:"
+    "BLEINIT", "BLESCAN", "BLECONN:", "BLESTATUS", "BLEDISC", "BLEDEINIT", "BLESVC:", "BLECHAR:", "BLEWRITE:"
   };
   for (auto p : prefixes) {
     if (line == p || line.startsWith(p)) {

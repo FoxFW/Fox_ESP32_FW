@@ -10,6 +10,7 @@
 #include <base64.h>
 
 #include <WebSocketsClient.h>
+#include <lwip/sockets.h>
 
 namespace {
 Preferences wifiPrefs;
@@ -116,6 +117,32 @@ String base64Decode(const String& input) {
   return out;
 }
 
+String jsonEscape(const String& s) {
+  String out;
+  out.reserve(s.length() + 4);
+  for (size_t i = 0; i < s.length(); i++) {
+    if (s[i] == '"' || s[i] == '\\') out += '\\';
+    out += s[i];
+  }
+  return out;
+}
+
+String jsonUnescape(const String& s) {
+  if (s.indexOf('\\') < 0) return s;
+  String out;
+  out.reserve(s.length());
+  for (size_t i = 0; i < s.length(); i++) {
+    const char c = s[i];
+    const char next = (c == '\\' && i + 1 < s.length()) ? s[i + 1] : 0;
+    if (next == '"' || next == '\\' || next == '/') { out += next; i++; }
+    else if (next == 'n') { out += '\n'; i++; }
+    else if (next == 'r') { out += '\r'; i++; }
+    else if (next == 't') { out += '\t'; i++; }
+    else out += c;
+  }
+  return out;
+}
+
 bool jsonExtractString(const String& json, const String& key, String* out) {
   String pattern = "\"" + key + "\"";
   int keyPos = json.indexOf(pattern);
@@ -128,12 +155,11 @@ bool jsonExtractString(const String& json, const String& key, String* out) {
 
   if (json[i] == '"') {
     int end = i + 1;
-    while (end < (int)json.length()) {
-      if (json[end] == '"' && json[end - 1] != '\\') break;
-      end++;
+    while (end < (int)json.length() && json[end] != '"') {
+      end += (json[end] == '\\') ? 2 : 1;
     }
     if (end >= (int)json.length()) return false;
-    *out = json.substring(i + 1, end);
+    *out = jsonUnescape(json.substring(i + 1, end));
     return true;
   }
 
@@ -440,9 +466,9 @@ void handleWifiSavedList(Print& out) {
     String s = wifiPrefs.getString(("ssid" + String(i)).c_str(), "");
     String p = wifiPrefs.getString(("pass" + String(i)).c_str(), "");
     Serial.print("[WIFI/SAVED/LIST]{\"ssid\":\"");
-    Serial.print(s);
+    Serial.print(jsonEscape(s));
     Serial.print("\",\"password\":\"");
-    Serial.print(p);
+    Serial.print(jsonEscape(p));
     Serial.println("\"}");
   }
   wifiPrefs.end();
@@ -461,8 +487,9 @@ void handleWifiScan(Print& out) {
   String detailsJson = "[";
   for (int i = 0; i < found; i++) {
     if (i > 0) { namesJson += ","; detailsJson += ","; }
-    namesJson += "\"" + WiFi.SSID(i) + "\"";
-    detailsJson += "{\"ssid\":\"" + WiFi.SSID(i) + "\",\"rssi\":" + String(WiFi.RSSI(i)) +
+    const String ssid = jsonEscape(WiFi.SSID(i));
+    namesJson += "\"" + ssid + "\"";
+    detailsJson += "{\"ssid\":\"" + ssid + "\",\"rssi\":" + String(WiFi.RSSI(i)) +
                     ",\"secure\":" + String(WiFi.encryptionType(i) != WIFI_AUTH_OPEN ? "true" : "false") + "}";
   }
   namesJson += "]";
@@ -501,8 +528,17 @@ void handleWifiAp(const String& json, Print& out) {
 #pragma pop_macro("Serial")
 }
 
+// A client passed to HTTPClient::begin() must be declared before the HTTPClient:
+// ~HTTPClient() still calls stop() on it.
+struct BodyHttpClient : public HTTPClient {
+  bool isChunked() const { return _transferEncoding == HTTPC_TE_CHUNKED; }
+  bool hasBody() const { return _returnCode != 204 && _returnCode != 304; }
+};
+
 struct ChunkedRead {
   bool chunked;
+  bool untilClose;
+  bool incomplete;
   uint32_t remaining;
   bool needSize;
   bool done;
@@ -511,11 +547,14 @@ struct ChunkedRead {
   uint8_t crlfSkip;
 };
 
-void chunkedReadInit(ChunkedRead* cr, HTTPClient& http) {
-  cr->chunked = (http.getSize() < 0);
-  cr->remaining = 0;
+void chunkedReadInit(ChunkedRead* cr, BodyHttpClient& http) {
+  const int size = http.getSize();
+  cr->chunked = http.isChunked();
+  cr->untilClose = !cr->chunked && size < 0;
+  cr->remaining = (!cr->chunked && size > 0) ? (uint32_t)size : 0;
   cr->needSize = true;
-  cr->done = false;
+  cr->done = !http.hasBody() || (!cr->chunked && size == 0);
+  cr->incomplete = false;
   cr->sizeLineLen = 0;
   cr->crlfSkip = 0;
 }
@@ -557,15 +596,21 @@ static bool chunkedReadSizeLine(ChunkedRead* cr, WiFiClient* stream) {
   return false;
 }
 
-int chunkedReadNext(ChunkedRead* cr, WiFiClient* stream, char* out, int maxLen) {
+int chunkedReadSome(ChunkedRead* cr, WiFiClient* stream, char* out, int maxLen) {
+  if (cr->done) return 0;
   if (!cr->chunked) {
     int avail = stream->available();
     if (avail <= 0) return 0;
     int want = avail < maxLen ? avail : maxLen;
+    if (!cr->untilClose && (uint32_t)want > cr->remaining) want = (int)cr->remaining;
     int got = stream->readBytes(out, want);
-    return got > 0 ? got : 0;
+    if (got <= 0) return 0;
+    if (!cr->untilClose) {
+      cr->remaining -= (uint32_t)got;
+      if (cr->remaining == 0) cr->done = true;
+    }
+    return got;
   }
-  if (cr->done) return 0;
   if (cr->crlfSkip > 0) {
     while (cr->crlfSkip > 0 && stream->available() > 0) {
       stream->read();
@@ -590,6 +635,42 @@ int chunkedReadNext(ChunkedRead* cr, WiFiClient* stream, char* out, int maxLen) 
   return got;
 }
 
+// NetworkClient::connected() keeps saying yes after the server has closed the connection.
+bool streamEnded(WiFiClient* stream) {
+  uint8_t peeked;
+  const int fd = stream->fd();
+  return fd < 0 || lwip_recv(fd, &peeked, 1, MSG_PEEK | MSG_DONTWAIT) == 0;
+}
+
+int chunkedReadNext(ChunkedRead* cr, WiFiClient* stream, char* out, int maxLen) {
+  const int got = chunkedReadSome(cr, stream, out, maxLen);
+  if (got == 0 && !cr->done && stream->available() <= 0 && streamEnded(stream)) {
+    cr->done = true;
+    cr->incomplete = !cr->untilClose;
+  }
+  return got;
+}
+
+void readHttpBody(BodyHttpClient& http, String* body, int maxLen) {
+  WiFiClient* stream = http.getStreamPtr();
+  if (!stream) return;
+  ChunkedRead cr;
+  chunkedReadInit(&cr, http);
+  char buf[256];
+  unsigned long start = millis();
+  while (!cr.done && (http.connected() || stream->available()) &&
+         (millis() - start) < (unsigned long)HTTP_TIMEOUT_MS) {
+    int got = chunkedReadNext(&cr, stream, buf, sizeof(buf));
+    if (got > 0) {
+      body->concat(buf, got);
+      if (maxLen > 0 && (int)body->length() >= maxLen) break;
+      start = millis();
+    } else if (!cr.done) {
+      delay(1);
+    }
+  }
+}
+
 void doHttpRequest(const String& method, const String& url, const String& payload,
                     const String& rawJson, const String& successTag, Print& out) {
 #pragma push_macro("Serial")
@@ -604,11 +685,11 @@ void doHttpRequest(const String& method, const String& url, const String& payloa
     return;
   }
 
-  HTTPClient http;
-  http.setTimeout(HTTP_TIMEOUT_MS);
-
   WiFiClientSecure secureClient;
   WiFiClient plainClient;
+  BodyHttpClient http;
+  http.setTimeout(HTTP_TIMEOUT_MS);
+
   bool began;
   if (url.startsWith("https://")) {
     secureClient.setInsecure();
@@ -638,24 +719,7 @@ void doHttpRequest(const String& method, const String& url, const String& payloa
   }
 
   String body;
-  {
-    WiFiClient* stream = http.getStreamPtr();
-    ChunkedRead cr;
-    chunkedReadInit(&cr, http);
-    char buf[256];
-    unsigned long start = millis();
-    while ((http.connected() || stream->available()) &&
-           (millis() - start) < (unsigned long)HTTP_TIMEOUT_MS) {
-      int got = chunkedReadNext(&cr, stream, buf, sizeof(buf));
-      if (got > 0) {
-        if ((int)body.length() < HTTP_BODY_MAX) body.concat(buf, got);
-        start = millis();
-      } else {
-        if (cr.done) break;
-        delay(1);
-      }
-    }
-  }
+  readHttpBody(http, &body, HTTP_BODY_MAX);
   if ((int)body.length() > HTTP_BODY_MAX) {
     body = body.substring(0, HTTP_BODY_MAX);
   }
@@ -686,63 +750,46 @@ void handlePlainGet(const String& url, Print& out) {
   doHttpRequest("GET", url, "", "", "[GET/SUCCESS]", out);
 }
 
+bool fetchPublicIp(BodyHttpClient& http, const char* key, int* code, String* ip) {
+  http.setConnectTimeout(5000);
+  http.setTimeout(5000);
+  *code = http.GET();
+  String body;
+  if (*code > 0) readHttpBody(http, &body, HTTP_BODY_MAX);
+  http.end();
+  return *code == 200 && jsonExtractString(body, key, ip) && ip->length() > 0;
+}
+
 void handleWifiIp(Print& out) {
 #pragma push_macro("Serial")
 #undef Serial
 #define Serial out
-  HTTPClient http;
-  http.setTimeout(HTTP_TIMEOUT_MS);
-  WiFiClientSecure secureClient;
-  secureClient.setInsecure();
-
-  if (!http.begin(secureClient, "https://httpbin.org/get")) {
-    Serial.println("[ERROR] Unable to connect to the server.");
-    return;
-  }
-  int code = http.GET();
-  if (code <= 0) {
-    Serial.print("[ERROR] GET Request Failed, error: ");
-    Serial.println(http.errorToString(code));
-    http.end();
-    return;
-  }
-  String body;
+  String ip;
+  int code = 0;
+  bool ok = false;
   {
-    WiFiClient* stream = http.getStreamPtr();
-    ChunkedRead cr;
-    chunkedReadInit(&cr, http);
-    char buf[256];
-    unsigned long start = millis();
-    while ((http.connected() || stream->available()) &&
-           (millis() - start) < (unsigned long)HTTP_TIMEOUT_MS) {
-      int got = chunkedReadNext(&cr, stream, buf, sizeof(buf));
-      if (got > 0) {
-        body.concat(buf, got);
-        start = millis();
-      } else {
-        if (cr.done) break;
-        delay(1);
-      }
-    }
+    WiFiClient client;
+    BodyHttpClient http;
+    if (http.begin(client, PUBLIC_IP_URL)) ok = fetchPublicIp(http, "query", &code, &ip);
   }
-  http.end();
-
-  if (body.length() == 0) {
-    Serial.println("[ERROR] GET request failed or returned empty data.");
-    return;
+  if (!ok) {
+    WiFiClientSecure client;
+    client.setInsecure();
+    BodyHttpClient http;
+    if (http.begin(client, PUBLIC_IP_FALLBACK_URL)) ok = fetchPublicIp(http, "origin", &code, &ip);
   }
-  String origin;
-  if (!jsonExtractString(body, "origin", &origin)) {
-    Serial.println("[ERROR] JSON does not contain origin.");
+  if (!ok) {
+    Serial.print("[ERROR] GET Request Failed, error: ");
+    Serial.println(code < 0 ? HTTPClient::errorToString(code) : String(code));
     return;
   }
 
   Serial.print("[GET/SUCCESS]{\"Status-Code\":");
   Serial.print(code);
   Serial.print(",\"Content-Length\":");
-  Serial.print(origin.length());
+  Serial.print(ip.length());
   Serial.println("}");
-  Serial.println(origin);
+  Serial.println(ip);
   Serial.flush();
   Serial.println();
   Serial.println("[GET/END]");
@@ -764,11 +811,11 @@ void doHttpRequestBytes(const String& method, const String& url, const String& p
     return;
   }
 
-  HTTPClient http;
-  http.setTimeout(HTTP_TIMEOUT_MS);
-
   WiFiClientSecure secureClient;
   WiFiClient plainClient;
+  BodyHttpClient http;
+  http.setTimeout(HTTP_TIMEOUT_MS);
+
   bool began;
   if (url.startsWith("https://")) {
     secureClient.setInsecure();
@@ -815,17 +862,17 @@ void doHttpRequestBytes(const String& method, const String& url, const String& p
     return;
   }
   WiFiClient* stream = http.getStreamPtr();
-  int totalLen = http.getSize();
-  int toRead = (totalLen > 0) ? min(totalLen, HTTP_BYTES_MAX) : HTTP_BYTES_MAX;
+  ChunkedRead cr;
+  chunkedReadInit(&cr, http);
   int readLen = 0;
   unsigned long start = millis();
-  while (http.connected() && readLen < toRead && millis() - start < (unsigned long)HTTP_TIMEOUT_MS) {
-    int avail = stream->available();
-    if (avail > 0) {
-      int want = min(avail, toRead - readLen);
-      int got = stream->readBytes(buf + readLen, want);
+  while (stream && !cr.done && readLen < HTTP_BYTES_MAX && (http.connected() || stream->available()) &&
+         millis() - start < (unsigned long)HTTP_TIMEOUT_MS) {
+    int got = chunkedReadNext(&cr, stream, (char*)buf + readLen, HTTP_BYTES_MAX - readLen);
+    if (got > 0) {
       readLen += got;
-    } else {
+      start = millis();
+    } else if (!cr.done) {
       delay(1);
     }
   }
@@ -943,7 +990,7 @@ void handleParseArray(const String& json, Print& out) {
 
 WiFiClientSecure dlSecureClient;
 WiFiClient dlPlainClient;
-HTTPClient dlHttp;
+BodyHttpClient dlHttp;
 bool dlActive = false;
 int dlTotalSize = -1;
 int dlBytesRead = 0;
@@ -1073,6 +1120,8 @@ void handleDownloadStream() {
   Serial.println("[DOWNLOAD/STREAM/BEGIN]");
 
   WiFiClient* stream = dlHttp.getStreamPtr();
+  static WiFiClient closedStream;
+  if (!stream) stream = &closedStream;
   bool cancelled = false;
   bool errored = false;
 
@@ -1084,7 +1133,7 @@ void handleDownloadStream() {
 
   while (dlHttp.connected() || stream->available() > 0) {
     if (dlTotalSize >= 0 && dlBytesRead >= dlTotalSize) break;
-    if (cr.chunked && cr.done) break;
+    if (cr.done) break;
 
     if (Serial.available()) {
       String line = Serial.readStringUntil('\n');
@@ -1109,7 +1158,7 @@ void handleDownloadStream() {
       Serial.write(buf, got);
       dlBytesRead += got;
     } else {
-      if (cr.chunked && cr.done) break;
+      if (cr.done) break;
       if (millis() - timeoutStart > timeoutInterval) {
         bool expectingMore = cr.chunked ? true : ((dlTotalSize >= 0) && (dlBytesRead < dlTotalSize));
         if (expectingMore) errored = true;
@@ -1118,6 +1167,8 @@ void handleDownloadStream() {
       delay(1);
     }
   }
+
+  if (cr.incomplete || (!cr.done && !cr.untilClose)) errored = true;
 
   if (!cancelled) {
     uint32_t terminator = errored ? DOWNLOAD_STREAM_ERROR_MARKER : DOWNLOAD_STREAM_END_MARKER;
@@ -1157,8 +1208,8 @@ void handleBaudSet(const String& rest) {
 }
 
 bool githubGetJson(const String& url, String* outBody, int* outCode) {
-  HTTPClient http;
   WiFiClientSecure secureClient;
+  BodyHttpClient http;
   secureClient.setInsecure();
   http.setTimeout(HTTP_TIMEOUT_MS);
   if (!http.begin(secureClient, url)) return false;
@@ -1171,30 +1222,15 @@ bool githubGetJson(const String& url, String* outBody, int* outCode) {
     return false;
   }
 
-  WiFiClient* stream = http.getStreamPtr();
-  ChunkedRead cr;
-  chunkedReadInit(&cr, http);
-  char buf[256];
-  unsigned long start = millis();
-  while ((http.connected() || stream->available()) &&
-         (millis() - start) < (unsigned long)HTTP_TIMEOUT_MS) {
-    int got = chunkedReadNext(&cr, stream, buf, sizeof(buf));
-    if (got > 0) {
-      outBody->concat(buf, got);
-      start = millis();
-    } else {
-      if (cr.done) break;
-      delay(1);
-    }
-  }
+  readHttpBody(http, outBody, 0);
   http.end();
   return true;
 }
 
 bool githubGetJsonHead(const String& url, String* outBody, int* outCode) {
   *outCode = 0;
-  HTTPClient http;
   WiFiClientSecure secureClient;
+  BodyHttpClient http;
   secureClient.setInsecure();
   http.setTimeout(HTTP_TIMEOUT_MS);
   if (!http.begin(secureClient, url)) return false;
@@ -1214,7 +1250,7 @@ bool githubGetJsonHead(const String& url, String* outBody, int* outCode) {
   unsigned long start = millis();
   bool haveTag = false;
   bool haveId = false;
-  while ((http.connected() || stream->available()) &&
+  while (stream && !cr.done && (http.connected() || stream->available()) &&
          (millis() - start) < (unsigned long)HTTP_TIMEOUT_MS) {
     int got = chunkedReadNext(&cr, stream, buf, sizeof(buf));
     if (got > 0) {
@@ -1239,8 +1275,8 @@ bool githubStreamAssets(const String& url, int* outCode, int* outCount, Print& o
 #pragma push_macro("Serial")
 #undef Serial
 #define Serial out
-  HTTPClient http;
   WiFiClientSecure secureClient;
+  BodyHttpClient http;
   secureClient.setInsecure();
   http.setTimeout(HTTP_TIMEOUT_MS);
   if (!http.begin(secureClient, url)) return false;
@@ -1272,7 +1308,7 @@ bool githubStreamAssets(const String& url, int* outCode, int* outCount, Print& o
   String pendingSizes[ASSET_STREAM_MAX];
   int pendingCount = 0;
 
-  while ((http.connected() || stream->available()) &&
+  while (stream && !cr.done && (http.connected() || stream->available()) &&
          (millis() - start) < (unsigned long)HTTP_TIMEOUT_MS &&
          millis() < hardDeadline) {
     int got = chunkedReadNext(&cr, stream, chunk, sizeof(chunk));
@@ -1330,7 +1366,7 @@ bool githubStreamAssets(const String& url, int* outCode, int* outCount, Print& o
   }
 
   bool completeStream =
-      expectedSize >= 0 ? (totalBytesRead >= (uint32_t)expectedSize) : cr.done;
+      expectedSize >= 0 ? (totalBytesRead >= (uint32_t)expectedSize) : (cr.done && !cr.incomplete);
   if (!completeStream) {
     http.end();
     return false;

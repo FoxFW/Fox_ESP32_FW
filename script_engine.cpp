@@ -172,11 +172,11 @@ String nativeWifiIp() {
 
 String nativeHttpGet(const String& url) {
   if (WiFi.status() != WL_CONNECTED) return "";
+  WiFiClientSecure secureClient;
+  WiFiClient plainClient;
   HTTPClient http;
   http.setTimeout(HTTP_TIMEOUT_MS);
 
-  WiFiClientSecure secureClient;
-  WiFiClient plainClient;
   bool began;
   if (url.startsWith("https://")) {
     secureClient.setInsecure();
@@ -197,11 +197,11 @@ String nativeHttpGet(const String& url) {
 
 String nativeHttpPost(const String& url, const String& payload) {
   if (WiFi.status() != WL_CONNECTED) return "";
+  WiFiClientSecure secureClient;
+  WiFiClient plainClient;
   HTTPClient http;
   http.setTimeout(HTTP_TIMEOUT_MS);
 
-  WiFiClientSecure secureClient;
-  WiFiClient plainClient;
   bool began;
   if (url.startsWith("https://")) {
     secureClient.setInsecure();
@@ -1151,6 +1151,30 @@ void allocTokenTable() {
   for (int i = 0; i < SCRIPT_TOKENS_MAX; i++) new (&g_tokens[i]) Token();
 }
 
+// Gives the tables' RAM back. Also safe after a partly failed allocation: a
+// table is only destructed if its pair was allocated and constructed too.
+void freeAllTables() {
+  if (g_arrays && g_objects) {
+    for (int i = 0; i < SCRIPT_ARRAYS_MAX; i++) g_arrays[i].~ArraySlot();
+    for (int i = 0; i < SCRIPT_OBJECTS_MAX; i++) g_objects[i].~ObjectSlot();
+  }
+  if (g_tokens) {
+    for (int i = 0; i < SCRIPT_TOKENS_MAX; i++) g_tokens[i].~Token();
+  }
+  free(g_arrays);
+  free(g_objects);
+  free(g_tokens);
+  g_arrays = nullptr;
+  g_objects = nullptr;
+  g_tokens = nullptr;
+}
+
+// Frees the tables when a run ends, however it ends. With PSRAM they stay
+// allocated: that RAM isn't needed for TLS or BLE.
+struct TablesGuard {
+  ~TablesGuard() { if (!FoxPsram::available()) freeAllTables(); }
+};
+
 bool sanitizeName(const String& raw, String* out) {
   if (raw.length() == 0 || raw.length() > SCRIPT_NAME_MAX) return false;
   String s;
@@ -1242,6 +1266,18 @@ void cmdRun(const String& rawName, Print& out = Serial) {
   String source = f.readString();
   f.close();
 
+  // Allocate the script tables for this run (moved out of FoxScript::begin to
+  // keep ~42.9KB of internal RAM free for TLS/BLE when no script runs).
+  // tablesGuard gives them back at the end on boards without PSRAM.
+  TablesGuard tablesGuard;
+  if (!g_arrays || !g_objects) allocScriptTables();
+  if (!g_tokens) allocTokenTable();
+  if (!g_arrays || !g_objects || !g_tokens) { Serial.println("ERROR:SCRIPT_ALLOC_FAILED"); return; }
+
+  // Slots used by an earlier run would otherwise count against this one: boards
+  // with PSRAM keep the tables between runs.
+  resetArraysAndObjects();
+
   int tokenCount = tokenize(source, g_tokens, SCRIPT_TOKENS_MAX);
   if (tokenCount < 0) { Serial.println("ERROR:SCRIPTTOOLONG"); return; }
 
@@ -1263,8 +1299,14 @@ void cmdRun(const String& rawName, Print& out = Serial) {
 
 namespace FoxScript {
 void begin() {
-  allocScriptTables();
-  allocTokenTable();
+  // Script tables (~42.9KB on classic at full size) are allocated by each
+  // SCRIPTRUN (see cmdRun), not at boot, so an ESP32 that is not running a
+  // script keeps that internal RAM free for TLS (Discord/Gemini) and BLE init -
+  // critical on no-PSRAM boards (WROOM/C3/C6) where these tables fall back to
+  // internal RAM. Confirmed 2026-12-19: a classic WROOM had only 52,880 bytes
+  // free at a FoxChat read (min dropped to 604) vs the ~54KB TLS handshake
+  // trough, so the read failed with HTTP:-1. Freeing these tables when idle
+  // restores the headroom. See claude/S2_RAM_OOM_ANALYSIS.md.
   LittleFS.begin(true);
 }
 
